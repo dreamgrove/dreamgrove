@@ -1,26 +1,12 @@
-import React from 'react'
-
-export interface EncounterOption {
-  id: string
-  name: string
-}
+import Icon from '@/components/Icon'
+import { ENCOUNTERS, type EncounterOption } from '@/data/encounters'
 
 interface FightSelectorProps {
   currentEncounterId: string
   onEncounterChange: (encounterId: string) => void
 }
 
-export const encounterOptions: EncounterOption[] = [
-  { id: 'empty', name: 'Empty' },
-  { id: '3470', name: "Nek'zali the Soulcoiler" },
-  { id: '3445', name: 'Entombed Sentinels' },
-  { id: '3455', name: 'Vashnik the Malignant' },
-  { id: '3497', name: 'The Lost Explorers' },
-  { id: '3420', name: 'Sszorak' },
-  { id: '3421', name: 'The Twin Fangs' },
-  { id: '3429', name: 'The Coiled Altar' },
-  { id: '3492', name: "Ula'tek" },
-]
+export const encounterOptions: EncounterOption[] = [{ id: 'empty', name: 'Empty' }, ...ENCOUNTERS]
 
 export default function FightSelector({
   currentEncounterId,
@@ -47,18 +33,10 @@ export default function FightSelector({
             </option>
           ))}
         </select>
-        <svg
+        <Icon
+          name="chevronDownMini"
           className="pointer-events-none absolute top-1/2 right-2.5 h-3 w-3 -translate-y-1/2 text-neutral-500"
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <path
-            fillRule="evenodd"
-            d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.24 4.38a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z"
-            clipRule="evenodd"
-          />
-        </svg>
+        />
       </div>
     </div>
   )

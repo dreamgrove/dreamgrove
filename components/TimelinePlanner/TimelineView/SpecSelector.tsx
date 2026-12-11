@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { DruidSpec } from './TimelineView'
+import Icon from '@/components/Icon'
+import { useCallback, useRef, useState } from 'react'
+import type { DruidSpec } from '@/types/timeline'
 import { useTimelineContext } from '../TimelineProvider/useTimelineContext'
+import { useOutsideClick } from '@/hooks/useOutsideClick'
 
 export default function SpecSelector() {
   const { currentSpec, setCurrentSpec } = useTimelineContext()
@@ -10,7 +12,7 @@ export default function SpecSelector() {
         <div className="mb-2 flex items-center gap-3">
           <CustomDropdown
             value={currentSpec}
-            onChange={(spec) => setCurrentSpec(spec as unknown as DruidSpec)}
+            onChange={setCurrentSpec}
             options={[
               { value: 'all', label: 'All Specs' },
               { value: 'balance', label: 'Balance' },
@@ -51,13 +53,13 @@ export default function SpecSelector() {
 }
 
 interface DropdownOption {
-  value: string
+  value: DruidSpec
   label: string
 }
 
 interface CustomDropdownProps {
-  value: string
-  onChange: (value: string) => void
+  value: DruidSpec
+  onChange: (value: DruidSpec) => void
   options: DropdownOption[]
 }
 
@@ -67,18 +69,10 @@ function CustomDropdown({ value, onChange, options }: CustomDropdownProps) {
 
   const selectedOption = options.find((option) => option.value === value)
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false)
-      }
-    }
+  const close = useCallback(() => setIsOpen(false), [])
+  useOutsideClick(dropdownRef, close, isOpen)
 
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
-
-  const handleOptionClick = (optionValue: string) => {
+  const handleOptionClick = (optionValue: DruidSpec) => {
     onChange(optionValue)
     setIsOpen(false)
   }
@@ -91,14 +85,10 @@ function CustomDropdown({ value, onChange, options }: CustomDropdownProps) {
         className="flex w-full items-center justify-between gap-2 rounded-sm border border-neutral-600/60 bg-neutral-900/60 px-3 py-2 text-lg text-white transition-all duration-200 hover:border-orange-400/50 hover:bg-neutral-800/80 focus:bg-neutral-800/80 focus:ring-0 focus:ring-orange-400/30 focus:outline-none"
       >
         <span className="text-sm">{selectedOption?.label}</span>
-        <svg
+        <Icon
+          name="chevronDownOutline"
           className={`h-4 w-4 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-        </svg>
+        />
       </button>
 
       {isOpen && (

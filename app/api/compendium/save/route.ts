@@ -1,39 +1,137 @@
 import { NextResponse } from 'next/server'
-import { getServerSession } from 'next-auth/next'
-import { Octokit } from 'octokit'
 import fs from 'fs/promises'
 import path from 'path'
-import { exec } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
-import authOptions from 'app/api/auth/[...nextauth]/options'
+import {
+  MAX_IMAGES,
+  MAX_IMAGE_BYTES,
+  MAX_TOTAL_BYTES,
+  UPLOAD_PATH_RE,
+  matchesImageType,
+} from '@/lib/admin/imageUploads'
+import { CONTENT_PATH_RE, kindOf } from '@/lib/admin/content'
+import { withLastmod } from '@/lib/admin/document'
+import { getGitHubContext } from '@/lib/admin/access'
+import {
+  BRANCH,
+  EDIT_BRANCH_PREFIX,
+  ForkNotReadyError,
+  MAX_OPEN_PRS,
+  REPO_NAME,
+  REPO_OWNER,
+  countOpenEditPrs,
+  ensureFork,
+  isOrgMember,
+} from '@/lib/admin/github'
 
-const REPO_OWNER = process.env.GITHUB_REPO_OWNER || 'dreamgrove'
-const REPO_NAME = process.env.GITHUB_REPO_NAME || 'dreamgrove'
-const BRANCH = process.env.GITHUB_BRANCH || 'master'
 const IS_LOCAL = process.env.NODE_ENV === 'development' || process.env.VERCEL_ENV === 'development'
 const PROJECT_ROOT = process.cwd()
 
-const execPromise = promisify(exec)
+// Anyone with a GitHub account can reach this route, so every input is capped.
+// The largest guide is ~115 KB; images arrive base64-encoded (4/3 of MAX_TOTAL_BYTES).
+const MAX_CONTENT_CHARS = 512 * 1024
+const MAX_BODY_BYTES = 6 * 1024 * 1024
+const MAX_TITLE_CHARS = 200
+const MAX_MESSAGE_CHARS = 5000
+
+const execFileAsync = promisify(execFile)
+const git = (...args: string[]) => execFileAsync('git', args, { cwd: PROJECT_ROOT })
+
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status })
+
+class BodyTooLargeError extends Error {}
+
+/** request.json(), but stops reading once the body passes `limit` bytes */
+async function readJsonCapped(request: Request, limit: number): Promise<unknown> {
+  if (Number(request.headers.get('content-length')) > limit) throw new BodyTooLargeError()
+  const reader = request.body?.getReader()
+  if (!reader) return null
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    if (size > limit) {
+      await reader.cancel()
+      throw new BodyTooLargeError()
+    }
+    chunks.push(value)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+const optionalString = (value: unknown, max: number) =>
+  value === undefined || (typeof value === 'string' && value.length <= max)
 
 export async function POST(request: Request) {
-  // Check if the user is authenticated
-  const session = await getServerSession(authOptions)
-  if (!session || !session.accessToken) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const github = await getGitHubContext()
+  if (!github) return fail('Unauthorized', 401)
 
   try {
-    // Parse the request body
-    const { filePath, content, commitTitle, commitMessage, createPr = false } = await request.json()
+    let body: Record<string, unknown> | null
+    try {
+      body = (await readJsonCapped(request, MAX_BODY_BYTES)) as Record<string, unknown> | null
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) return fail('Request is too large', 413)
+      return fail('Invalid request body')
+    }
+    const { filePath, content: submitted, images = [], commitTitle, commitMessage } = body ?? {}
 
-    if (!filePath || !content) {
-      return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 })
+    if (!filePath || !submitted) return fail('Missing required parameters')
+
+    // only allow plain data/ paths
+    if (typeof filePath !== 'string' || !CONTENT_PATH_RE.test(filePath)) {
+      return fail('Invalid file path')
+    }
+    if (typeof submitted !== 'string' || submitted.length > MAX_CONTENT_CHARS) {
+      return fail('Page content is too large')
+    }
+    // Pages (about.mdx) have no lastmod field; guides and posts show it as "Updated"
+    const content =
+      kindOf(filePath) === 'page'
+        ? submitted
+        : withLastmod(submitted, new Date().toISOString().slice(0, 10))
+    if (
+      !optionalString(commitTitle, MAX_TITLE_CHARS) ||
+      !optionalString(commitMessage, MAX_MESSAGE_CHARS)
+    ) {
+      return fail(
+        `Titles are limited to ${MAX_TITLE_CHARS} characters and descriptions to ${MAX_MESSAGE_CHARS}`
+      )
     }
 
-    // Use provided commit message or fallback to default
+    if (!Array.isArray(images)) return fail('Invalid images')
+    if (images.length > MAX_IMAGES) return fail(`A PR can add at most ${MAX_IMAGES} images`)
+    const uploads: { path: string; data: Buffer }[] = []
+    for (const img of images) {
+      if (
+        typeof img?.path !== 'string' ||
+        typeof img?.content !== 'string' ||
+        !UPLOAD_PATH_RE.test(img.path)
+      ) {
+        return fail('Invalid image upload')
+      }
+      const data = Buffer.from(img.content, 'base64')
+      if (!data.length || data.length > MAX_IMAGE_BYTES) {
+        return fail('Images must be 2 MB or smaller')
+      }
+      if (!matchesImageType(img.path, data)) {
+        return fail('Uploads must be PNG, JPG, WebP or GIF images')
+      }
+      uploads.push({ path: `public${img.path}`, data })
+    }
+    if (uploads.reduce((sum, u) => sum + u.data.length, 0) > MAX_TOTAL_BYTES) {
+      return fail('Uploaded images add up to more than 3 MB')
+    }
+
     const fileName = path.basename(filePath, '.mdx')
-    const commitTitleToUse = commitTitle || `Update ${fileName}`
-    const commitMessageToUse = commitMessage || ''
+    const commitTitleToUse = (commitTitle as string | undefined) || `Update ${fileName}`
+    const commitMessageToUse = (commitMessage as string | undefined) || ''
+    const fullCommitMessage = commitMessageToUse
+      ? `${commitTitleToUse}\n\n${commitMessageToUse}`
+      : commitTitleToUse
 
     // Construct the file path
     const fullFilePath = path.join(PROJECT_ROOT, 'data', filePath)
@@ -50,146 +148,129 @@ export async function POST(request: Request) {
 
         // Write file content
         await fs.writeFile(fullFilePath, content)
+        for (const upload of uploads) {
+          const uploadPath = path.join(PROJECT_ROOT, upload.path)
+          await fs.mkdir(path.dirname(uploadPath), { recursive: true })
+          await fs.writeFile(uploadPath, upload.data)
+        }
 
-        // Git operations
-        await execPromise(`git checkout -b ${branchName}`)
-        await execPromise(`git add data/${filePath}`)
-
-        // Use the provided commit message if available
-        const fullCommitMessage = commitMessageToUse
-          ? `${commitTitleToUse}\n\n${commitMessageToUse}`
-          : commitTitleToUse
-
-        await execPromise(`git commit -m "${fullCommitMessage.replace(/"/g, '\\"')}"`)
+        // execFile passes arguments as-is, so nothing in them reaches a shell
+        await git('checkout', '-b', branchName)
+        await git('add', '--', `data/${filePath}`, ...uploads.map((u) => u.path))
+        await git('commit', '-m', fullCommitMessage)
 
         return NextResponse.json({
           success: true,
           message: `Changes saved locally on branch: ${branchName}`,
+          content,
         })
       } catch (error) {
         console.error('Error saving content locally:', error)
-        return NextResponse.json({ error: 'Failed to save content locally' }, { status: 500 })
+        return fail('Failed to save content locally', 500)
       }
     } else {
       // Online environment - use GitHub API
-      const octokit = new Octokit({
-        auth: session.accessToken,
-      })
+      const { octokit, username, canPush: isCollaborator } = github
 
-      // Get the authenticated user's username
-      const { data: userData } = await octokit.rest.users.getAuthenticated()
-      const username = userData.login
-
-      // Check repository permissions directly
-      try {
-        // This checks if the user has permissions on the repository
-        const { data: repoPermission } = await octokit.rest.repos.getCollaboratorPermissionLevel({
-          owner: REPO_OWNER,
-          repo: REPO_NAME,
-          username: username,
-        })
-
-        // Allow access for users with push (write) or admin permissions
-        if (!['admin', 'write', 'maintain'].includes(repoPermission.permission)) {
-          return NextResponse.json(
-            { error: 'You do not have write permission to the dreamgrove repository' },
-            { status: 403 }
+      // Contributors without write access get their own branch on a fork, with a
+      // few limits since anyone with a GitHub account can get this far
+      if (!isCollaborator) {
+        // New pages come from /cms, which is for org members; everyone else edits existing ones
+        const isNewPage = !(await fs.stat(fullFilePath).catch(() => null))
+        if (isNewPage && !(await isOrgMember(octokit, username))) {
+          return fail('Only dreamgrove members can create new pages', 403)
+        }
+        if ((await countOpenEditPrs(octokit, username)) >= MAX_OPEN_PRS) {
+          return fail(
+            `You already have ${MAX_OPEN_PRS} open edit PRs; wait for one to be reviewed before opening another`,
+            429
           )
         }
-      } catch (error) {
-        console.error('Error checking repository permissions:', error)
-        return NextResponse.json(
-          { error: 'You do not have permission to edit this repository' },
-          { status: 403 }
-        )
       }
 
-      // Create a unique branch name for this edit
-      const newBranchName = `${username}-${fileName}-${Date.now()}`
+      const newBranchName = `${EDIT_BRANCH_PREFIX}${fileName}-${Date.now()}`
 
       try {
-        // Get the current commit SHA from the main branch to branch from
-        const { data: refData } = await octokit.rest.git.getRef({
+        // Where the branch is pushed: upstream itself, or the user's fork
+        const target = isCollaborator
+          ? { owner: REPO_OWNER, repo: REPO_NAME }
+          : await ensureFork(octokit)
+
+        // One commit on top of upstream's main branch (forks share its objects), with
+        // the page and its images together. The branch ref is created last, so a
+        // failed upload never leaves a half-written branch behind.
+        const { data: base } = await octokit.rest.git.getRef({
           owner: REPO_OWNER,
           repo: REPO_NAME,
           ref: `heads/${BRANCH}`,
         })
-
-        const baseSha = refData.object.sha
-
-        // Create a new branch for this edit
-        await octokit.rest.git.createRef({
+        const { data: baseCommit } = await octokit.rest.git.getCommit({
           owner: REPO_OWNER,
           repo: REPO_NAME,
-          ref: `refs/heads/${newBranchName}`,
-          sha: baseSha,
+          commit_sha: base.object.sha,
         })
 
-        // First, try to get the current file to obtain its SHA
-        try {
-          const currentFile = await octokit.rest.repos.getContent({
-            owner: REPO_OWNER,
-            repo: REPO_NAME,
-            path: `data/${filePath}`,
-            ref: newBranchName,
-          })
+        const files = [...uploads, { path: `data/${filePath}`, data: Buffer.from(content) }]
+        const blobs = await Promise.all(
+          files.map((file) =>
+            octokit.rest.git.createBlob({
+              ...target,
+              content: file.data.toString('base64'),
+              encoding: 'base64',
+            })
+          )
+        )
+        const { data: tree } = await octokit.rest.git.createTree({
+          ...target,
+          base_tree: baseCommit.tree.sha,
+          tree: files.map((file, i) => ({
+            path: file.path,
+            mode: '100644' as const,
+            type: 'blob' as const,
+            sha: blobs[i].data.sha,
+          })),
+        })
+        const { data: commit } = await octokit.rest.git.createCommit({
+          ...target,
+          message: fullCommitMessage,
+          tree: tree.sha,
+          parents: [base.object.sha],
+        })
+        await octokit.rest.git.createRef({
+          ...target,
+          ref: `refs/heads/${newBranchName}`,
+          sha: commit.sha,
+        })
 
-          // @ts-ignore - The GitHub API returns an array for directories and an object for files
-          const fileSha = currentFile.data.sha
-
-          // Update existing file
-          await octokit.rest.repos.createOrUpdateFileContents({
-            owner: REPO_OWNER,
-            repo: REPO_NAME,
-            path: `data/${filePath}`,
-            message: commitTitleToUse,
-            content: Buffer.from(content).toString('base64'),
-            sha: fileSha,
-            branch: newBranchName,
-          })
-        } catch (_) {
-          // File doesn't exist yet, create it
-          await octokit.rest.repos.createOrUpdateFileContents({
-            owner: REPO_OWNER,
-            repo: REPO_NAME,
-            path: `data/${filePath}`,
-            message: commitTitleToUse,
-            content: Buffer.from(content).toString('base64'),
-            branch: newBranchName,
-          })
-        }
-
-        let prUrl: string | null = null
-
-        // Create a PR if requested
-        if (createPr) {
-          const prBody = commitMessageToUse || `Updates to ${fileName}`
-
-          const { data: pullRequest } = await octokit.rest.pulls.create({
-            owner: REPO_OWNER,
-            repo: REPO_NAME,
-            title: commitTitleToUse,
-            body: prBody,
-            head: newBranchName,
-            base: BRANCH,
-          })
-
-          prUrl = pullRequest.html_url
-        }
+        const { data: pullRequest } = await octokit.rest.pulls.create({
+          owner: REPO_OWNER,
+          repo: REPO_NAME,
+          title: commitTitleToUse,
+          body: commitMessageToUse || `Updates to ${fileName}`,
+          head: isCollaborator ? newBranchName : `${target.owner}:${newBranchName}`,
+          base: BRANCH,
+          // Lets maintainers fix up a fork PR before merging it
+          maintainer_can_modify: !isCollaborator,
+        })
+        const prUrl = pullRequest.html_url
 
         return NextResponse.json({
           success: true,
           message: `Changes committed to branch: ${newBranchName}`,
           branch: newBranchName,
           prUrl,
+          content,
         })
       } catch (error) {
         console.error('Error creating branch or committing to GitHub:', error)
-        return NextResponse.json({ error: 'Failed to save content to GitHub' }, { status: 500 })
+        return fail(
+          error instanceof ForkNotReadyError ? error.message : 'Failed to save content to GitHub',
+          500
+        )
       }
     }
   } catch (error) {
     console.error('Error saving content:', error)
-    return NextResponse.json({ error: 'Failed to save content' }, { status: 500 })
+    return fail('Failed to save content', 500)
   }
 }
