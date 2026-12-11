@@ -1,11 +1,16 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useContext } from 'react'
+import TalentTreeView from './TalentTreeView'
+import type { TreeView } from './TalentTreeModel'
+import { TalentsOpenedContext } from './TalentsDropdown'
+import { talentStrings } from './strings'
+import type { PageLocale } from '@/lib/pageLocale'
 
 interface TalentTreeClientProps {
-  classTree: React.ReactNode
-  specTree: React.ReactNode
-  heroTree: React.ReactNode
+  classTree: TreeView
+  specTree: TreeView
+  heroTree: TreeView
   talentString: string
   viewOnly?: boolean
   comment?: string
@@ -13,6 +18,7 @@ interface TalentTreeClientProps {
   defaultTree?: 'Full' | 'Class' | 'Spec' | 'Hero'
   hideCopy?: boolean
   forceTree?: 'full' | 'class' | 'spec' | 'hero'
+  locale?: PageLocale
 }
 
 const TalentTreeClient = ({
@@ -26,7 +32,9 @@ const TalentTreeClient = ({
   defaultTree = 'Full',
   hideCopy = false,
   forceTree,
+  locale,
 }: TalentTreeClientProps) => {
+  const t = talentStrings(locale)
   const [activeTree, setActiveTree] = useState(() => {
     if (forceTree) return forceTree
     // Convert the defaultTree prop to the internal state format
@@ -43,9 +51,9 @@ const TalentTreeClient = ({
         return 'full'
     }
   })
-  const [copyButtonText, setCopyButtonText] = useState('Copy Talent String')
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [isMobile, setIsMobile] = useState(false)
-  const [copyError, setCopyError] = useState<string | null>(null)
+  const hasOpened = useContext(TalentsOpenedContext)
 
   // Handle mobile detection and default to 'class' view on mobile
   useEffect(() => {
@@ -68,20 +76,13 @@ const TalentTreeClient = ({
 
   const handleCopyTalentString = async () => {
     try {
-      setCopyError(null)
       await navigator.clipboard.writeText(talentString)
-      setCopyButtonText('Copied!')
-      setTimeout(() => {
-        setCopyButtonText('Copy Talent String')
-      }, 2000)
+      setCopyState('copied')
+      setTimeout(() => setCopyState('idle'), 2000)
     } catch (error) {
       console.error('Failed to copy talent string:', error)
-      setCopyButtonText('Failed to copy')
-      setCopyError('Failed to copy talent string to clipboard. Please try again or copy manually.')
-      setTimeout(() => {
-        setCopyButtonText('Copy Talent String')
-        setCopyError(null)
-      }, 3000)
+      setCopyState('failed')
+      setTimeout(() => setCopyState('idle'), 3000)
     }
   }
 
@@ -94,17 +95,11 @@ const TalentTreeClient = ({
   const specWidth = 'w-[7/19]'
   const heroWidth = 'w-[3/19]'
 
-  const fullTreeView = (
-    <div className={`flex ${isMobile ? 'flex-col' : 'flex-row'} gap-4`}>
-      <div className={classWidth}>{classTree}</div>
-      <div className={heroWidth}>{heroTree}</div>
-      <div className={specWidth}>{specTree}</div>
+  const renderTree = (tree: TreeView, className: string) => (
+    <div className={className}>
+      <TalentTreeView tree={tree} locale={locale} />
     </div>
   )
-
-  const classTreeView = <div className="w-full">{classTree}</div>
-  const specTreeView = <div className="w-full">{specTree}</div>
-  const heroTreeView = <div className="w-full">{heroTree}</div>
 
   return (
     <div className="grid-co flex flex-col gap-4">
@@ -118,7 +113,7 @@ const TalentTreeClient = ({
                 : 'bg-gray-700 text-yellow-400 hover:bg-gray-600'
             } ${isMobile ? 'hidden' : ''}`}
           >
-            Full
+            {t.full}
           </button>
           <button
             onClick={setClassTree}
@@ -128,7 +123,7 @@ const TalentTreeClient = ({
                 : 'bg-gray-700 text-yellow-400 hover:bg-gray-600'
             }`}
           >
-            Class
+            {t.class}
           </button>
           <button
             onClick={setSpecTree}
@@ -138,7 +133,7 @@ const TalentTreeClient = ({
                 : 'bg-gray-700 text-yellow-400 hover:bg-gray-600'
             }`}
           >
-            Spec
+            {t.spec}
           </button>
           <button
             onClick={setHeroTree}
@@ -148,14 +143,14 @@ const TalentTreeClient = ({
                 : 'bg-gray-700 text-yellow-400 hover:bg-gray-600'
             }`}
           >
-            Hero
+            {t.hero}
           </button>
         </div>
       )}
 
-      {copyError && (
+      {copyState === 'failed' && (
         <div className="rounded border border-red-400 bg-red-100 px-4 py-2 text-red-700">
-          {copyError}
+          {t.copyFailedDetail}
         </div>
       )}
 
@@ -167,10 +162,16 @@ const TalentTreeClient = ({
       )}
 
       <div className="relative">
-        {activeTree === 'full' && fullTreeView}
-        {activeTree === 'class' && classTreeView}
-        {activeTree === 'spec' && specTreeView}
-        {activeTree === 'hero' && heroTreeView}
+        {hasOpened && activeTree === 'full' && (
+          <div className={`flex ${isMobile ? 'flex-col' : 'flex-row'} gap-4`}>
+            {renderTree(classTree, classWidth)}
+            {renderTree(heroTree, heroWidth)}
+            {renderTree(specTree, specWidth)}
+          </div>
+        )}
+        {hasOpened && activeTree === 'class' && renderTree(classTree, 'w-full')}
+        {hasOpened && activeTree === 'spec' && renderTree(specTree, 'w-full')}
+        {hasOpened && activeTree === 'hero' && renderTree(heroTree, 'w-full')}
       </div>
 
       {/* Add button to copy talent string at the bottom */}
@@ -179,12 +180,12 @@ const TalentTreeClient = ({
           <button
             onClick={handleCopyTalentString}
             className={`rounded-md px-4 py-2 text-white transition-all duration-300 ${
-              copyButtonText === 'Copied!'
+              copyState === 'copied'
                 ? 'scale-105 animate-pulse bg-yellow-600'
                 : 'bg-gray-700 hover:bg-gray-600'
             }`}
           >
-            {copyButtonText}
+            {copyState === 'copied' ? t.copied : copyState === 'failed' ? t.copyFailed : t.copy}
           </button>
         </div>
       )}

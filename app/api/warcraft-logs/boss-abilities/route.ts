@@ -1,86 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import axios, { AxiosError } from 'axios'
 import type { BossAbilityCast, BossAbilitiesResponse } from '@/types/bossAbilities'
+import { hasWarcraftLogsCredentials, queryWarcraftLogs, WclError } from '@/lib/warcraftLogs'
 
-class WclError extends Error {
-  constructor(
-    public step: string,
-    public status: number | null,
-    public detail: string
-  ) {
-    super(`[${step}] ${status ?? '?'} ${detail}`)
-  }
-}
-
-function wrapAxios(step: string, err: unknown): never {
-  if (axios.isAxiosError(err)) {
-    const ax = err as AxiosError
-    const status = ax.response?.status ?? null
-    const body = ax.response?.data
-    const detail =
-      typeof body === 'string'
-        ? body.slice(0, 400)
-        : body
-          ? JSON.stringify(body).slice(0, 400)
-          : ax.message
-    throw new WclError(step, status, detail)
-  }
-  throw err
-}
-
-async function getWarcraftLogsToken(): Promise<string> {
-  const clientId = process.env.WARCRAFT_LOGS_CLIENT_ID
-  const clientSecret = process.env.WARCRAFT_LOGS_CLIENT_SECRET
-
-  if (!clientId || !clientSecret) {
-    throw new Error('Warcraft Logs API credentials are not configured')
-  }
-
-  try {
-    const tokenResponse = await axios.post(
-      'https://www.warcraftlogs.com/oauth/token',
-      new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
-      {
-        auth: { username: clientId, password: clientSecret },
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      }
-    )
-    return tokenResponse.data.access_token
-  } catch (e) {
-    wrapAxios('oauth/token', e)
-  }
-}
-
-async function executeWarcraftLogsQuery(
-  step: string,
-  token: string,
-  query: string,
-  variables: Record<string, unknown> = {}
-) {
-  try {
-    const response = await axios.post(
-      'https://www.warcraftlogs.com/api/v2/client',
-      { query, variables },
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      }
-    )
-    if (response.data?.errors?.length) {
-      throw new WclError(
-        step,
-        200,
-        `GraphQL error: ${JSON.stringify(response.data.errors).slice(0, 400)}`
-      )
-    }
-    return response.data
-  } catch (e) {
-    if (e instanceof WclError) throw e
-    wrapAxios(step, e)
-  }
-}
+// Guide embeds fetch this on every page view, and the top log rarely changes within hours,
+// so successful responses are kept in memory per encounter + difficulty.
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000
+const responseCache = new Map<string, { body: BossAbilitiesResponse; expiresAt: number }>()
 
 function emptyResponse(
   encounterId: number,
@@ -100,7 +25,7 @@ function emptyResponse(
 
 export async function GET(request: NextRequest) {
   try {
-    if (!process.env.WARCRAFT_LOGS_CLIENT_ID || !process.env.WARCRAFT_LOGS_CLIENT_SECRET) {
+    if (!hasWarcraftLogsCredentials()) {
       return NextResponse.json(
         { error: 'Warcraft Logs API credentials are not configured' },
         { status: 500 }
@@ -114,7 +39,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(emptyResponse(encounterId, difficulty, 'Invalid encounterId'))
     }
 
-    const token = await getWarcraftLogsToken()
+    const cacheKey = `${encounterId}:${difficulty}`
+    const cached = responseCache.get(cacheKey)
+    if (cached && Date.now() < cached.expiresAt) {
+      return NextResponse.json(cached.body)
+    }
 
     // (a) Pick top-1 ranked report for this encounter.
     const rankingsQuery = `
@@ -140,7 +69,7 @@ export async function GET(request: NextRequest) {
     let encounterName = ''
     let rankings: any[] = []
     for (const tryDifficulty of difficultiesToTry) {
-      const rankingsResp = await executeWarcraftLogsQuery('rankings', token, rankingsQuery, {
+      const rankingsResp = await queryWarcraftLogs('rankings', rankingsQuery, {
         encounterId,
         difficulty: tryDifficulty,
       })
@@ -207,7 +136,7 @@ export async function GET(request: NextRequest) {
         }
       }
     `
-    const fightResp = await executeWarcraftLogsQuery('fight+actors', token, fightActorsQuery, {
+    const fightResp = await queryWarcraftLogs('fight+actors', fightActorsQuery, {
       code: reportCode,
       fightID,
     })
@@ -216,13 +145,17 @@ export async function GET(request: NextRequest) {
     const fight = report?.fights?.[0]
     const actors: Array<{ id: number; name: string; subType: string; gameID: number }> =
       report?.masterData?.actors ?? []
-    const abilityCatalog: Array<{ gameID: number; name: string }> =
+    const abilityCatalog: Array<{ gameID: number; name: string; icon?: string }> =
       report?.masterData?.abilities ?? []
     const abilityNameById = new Map<number, string>()
+    // WCL icon filenames match Wowhead's (e.g. "spell_nature_starfall.jpg"); boss spells
+    // aren't on our spell CDN, so the client needs these to render an icon.
+    const abilityIconById = new Map<number, string>()
     for (const a of abilityCatalog) {
-      if (typeof a?.gameID === 'number' && a?.name) {
-        abilityNameById.set(a.gameID, a.name)
-      }
+      if (typeof a?.gameID !== 'number') continue
+      if (a?.name) abilityNameById.set(a.gameID, a.name)
+      const icon = a?.icon?.replace(/\.jpg$/i, '')
+      if (icon && icon !== 'inv_misc_questionmark') abilityIconById.set(a.gameID, icon)
     }
 
     if (!fight || typeof fight.startTime !== 'number' || typeof fight.endTime !== 'number') {
@@ -269,7 +202,7 @@ export async function GET(request: NextRequest) {
         }
       }
     `
-    const eventsResp = await executeWarcraftLogsQuery('events', token, eventsQuery, {
+    const eventsResp = await queryWarcraftLogs('events', eventsQuery, {
       code: reportCode,
       fightID,
       startTime: fight.startTime,
@@ -280,11 +213,19 @@ export async function GET(request: NextRequest) {
     const bossActorIds = new Set(bossActors.map((a) => a.id))
     const eventBatches = [allEvents.filter((e) => bossActorIds.has(Number(e?.sourceID)))]
 
-    // Group by abilityGameID; union across multiple boss actors for multi-boss encounters.
-    // Merge near-simultaneous casts (council-style fights where several boss actors cast
-    // the same ability within a fraction of a second).
+    // Group by ability name
+    // The earliest-cast ID represents the group for its icon and tooltip.
+    // Merge near-simultaneous casts.
     const DEDUPE_WINDOW_S = 0.5
-    const grouped = new Map<number, { name: string; timestamps: number[] }>()
+    const grouped = new Map<
+      string,
+      {
+        spellId: number
+        spellIds: number[]
+        icon?: string
+        timestamps: number[]
+      }
+    >()
     for (const batch of eventBatches) {
       if (!Array.isArray(batch)) continue
       for (const evt of batch) {
@@ -294,14 +235,19 @@ export async function GET(request: NextRequest) {
         const ts = (Number(evt.timestamp) - fight.startTime) / 1000
         if (!Number.isFinite(ts)) continue
         const rounded = Math.round(ts * 10) / 10
-        const existing = grouped.get(abilityId)
+        const name = abilityNameById.get(abilityId) || `Ability ${abilityId}`
+        const existing = grouped.get(name)
         if (existing) {
+          if (!existing.spellIds.includes(abilityId)) existing.spellIds.push(abilityId)
+          existing.icon ??= abilityIconById.get(abilityId)
           const lastTs = existing.timestamps[existing.timestamps.length - 1]
-          if (rounded - lastTs < DEDUPE_WINDOW_S) continue
+          if (Math.abs(rounded - lastTs) < DEDUPE_WINDOW_S) continue
           existing.timestamps.push(rounded)
         } else {
-          grouped.set(abilityId, {
-            name: abilityNameById.get(abilityId) || `Ability ${abilityId}`,
+          grouped.set(name, {
+            spellId: abilityId,
+            spellIds: [abilityId],
+            icon: abilityIconById.get(abilityId),
             timestamps: [rounded],
           })
         }
@@ -309,10 +255,12 @@ export async function GET(request: NextRequest) {
     }
 
     const abilities: BossAbilityCast[] = Array.from(grouped.entries())
-      .map(([abilityId, { name, timestamps }]) => ({
-        key: `boss-${abilityId}`,
-        spellId: abilityId,
+      .map(([name, { spellId, spellIds, icon, timestamps }]) => ({
+        key: `boss-${spellId}`,
+        spellId,
+        spellIds,
         name,
+        icon,
         timestamps: timestamps.slice().sort((a, b) => a - b),
       }))
       .filter((a) => a.timestamps.length > 0)
@@ -326,6 +274,7 @@ export async function GET(request: NextRequest) {
       fightID,
       abilities,
     }
+    responseCache.set(cacheKey, { body, expiresAt: Date.now() + CACHE_TTL_MS })
     return NextResponse.json(body)
   } catch (error: any) {
     const encounterId = Number(request.nextUrl.searchParams.get('encounterId') || 0)
