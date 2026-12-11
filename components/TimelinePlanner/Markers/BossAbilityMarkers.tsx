@@ -1,6 +1,6 @@
 'use client'
-import { useTimelineControls } from '../Providers/TimelineLengthProvider'
-import WowheadClientIcon from '@/components/csm/WowheadClientIcon'
+import { useTimelineScale } from '../Providers/TimelineLengthProvider'
+import WowheadClientIcon from '@/components/cms/WowheadClientIcon'
 import type { BossAbilityCast } from '@/types/bossAbilities'
 import { BOSS_ABILITY_PALETTE, computeAbilityColors } from '../bossAbilityPalette'
 
@@ -12,11 +12,13 @@ function BossMarker({
   colorClass,
   name,
   spellId,
+  icon,
 }: {
   position: number
   colorClass: string
   name: string
   spellId: number
+  icon?: string
 }) {
   return (
     <div
@@ -33,7 +35,8 @@ function BossMarker({
           id={String(spellId)}
           type="spell"
           name={name}
-          size={ICON_SIZE}
+          icon={icon}
+          iconSize={ICON_SIZE}
           noMargin
         />
       </span>
@@ -47,7 +50,7 @@ interface Props {
 }
 
 export default function BossAbilityMarkers({ abilities, visibleKeys }: Props) {
-  const { timeToPixels, total_length_s } = useTimelineControls()
+  const { timeToPixels, total_length_s } = useTimelineScale()
   if (!abilities || abilities.length === 0) return null
 
   const colorByName = computeAbilityColors(abilities)
@@ -70,6 +73,7 @@ export default function BossAbilityMarkers({ abilities, visibleKeys }: Props) {
               colorClass={colorClass}
               name={ability.name}
               spellId={ability.spellId}
+              icon={ability.icon}
             />
           ))
       })}

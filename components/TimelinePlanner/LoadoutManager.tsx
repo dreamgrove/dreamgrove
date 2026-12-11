@@ -1,11 +1,11 @@
 'use client'
 
+import Icon from '@/components/Icon'
 import React, { useState, useRef, useEffect, useMemo } from 'react'
 import { useTimelineContext } from './TimelineProvider/useTimelineContext'
-import { useLoadouts, Loadout } from 'hooks/useLoadouts'
-import { useApplyLoadout } from 'hooks/useApplyLoadout'
-import { encodeLoadout } from '@/lib/utils/loadoutCode'
-import defaultLoadouts from '../../other/defaultLoadouts.json'
+import { useLoadouts, Loadout } from '@/hooks/useLoadouts'
+import { useApplyLoadout } from '@/hooks/useApplyLoadout'
+import defaultLoadouts from '@/other/defaultLoadouts.json'
 
 interface PresetLoadout {
   name: string
@@ -22,14 +22,7 @@ function getPresetsForSpec(spec: string): PresetLoadout[] {
 }
 
 export default function LoadoutManager() {
-  const {
-    inputEvents,
-    setInputEvents,
-    currentSpec,
-    setCurrentSpec,
-    activeTalents,
-    setActiveTalents,
-  } = useTimelineContext()
+  const { inputEvents, currentSpec, activeTalents, loadPlan } = useTimelineContext()
 
   const { loadouts, saveLoadout, deleteLoadout, renameLoadout } = useLoadouts()
   const applyLoadout = useApplyLoadout()
@@ -43,7 +36,6 @@ export default function LoadoutManager() {
   const [isImporting, setIsImporting] = useState(false)
   const [importCode, setImportCode] = useState('')
   const [importError, setImportError] = useState('')
-  const [exportCopied, setExportCopied] = useState(false)
   const [presetError, setPresetError] = useState('')
 
   const presets = useMemo(() => getPresetsForSpec(currentSpec), [currentSpec])
@@ -89,19 +81,7 @@ export default function LoadoutManager() {
   }
 
   const handleLoad = (loadout: Loadout) => {
-    // Set spec first — the useEffect in useActiveBindings will reset talents & inputs,
-    // so we defer restoring those to the next tick
-    if (loadout.spec !== currentSpec) {
-      setCurrentSpec(loadout.spec)
-      // Wait for the spec-change effect to fire, then overwrite
-      setTimeout(() => {
-        setInputEvents(loadout.inputEvents)
-        setActiveTalents(loadout.activeTalents)
-      }, 0)
-    } else {
-      setInputEvents(loadout.inputEvents)
-      setActiveTalents(loadout.activeTalents)
-    }
+    loadPlan({ spec: loadout.spec, talents: loadout.activeTalents, events: loadout.inputEvents })
     setIsOpen(false)
   }
 
@@ -126,17 +106,6 @@ export default function LoadoutManager() {
   useEffect(() => {
     if (isImporting) importInputRef.current?.focus()
   }, [isImporting])
-
-  const handleExport = () => {
-    try {
-      const code = encodeLoadout(currentSpec, activeTalents, inputEvents)
-      navigator.clipboard.writeText(code)
-      setExportCopied(true)
-      setTimeout(() => setExportCopied(false), 2000)
-    } catch {
-      // Silently fail
-    }
-  }
 
   const handleImport = () => {
     const code = importCode.trim()
@@ -198,15 +167,7 @@ export default function LoadoutManager() {
             : 'border-neutral-600/50 bg-neutral-900/40 text-neutral-300 hover:border-neutral-500/50 hover:bg-neutral-700/70 hover:text-white'
         }`}
       >
-        <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="currentColor">
-          <path
-            d="M2 2h8l4 4v8a1 1 0 01-1 1H2a1 1 0 01-1-1V3a1 1 0 011-1zm7 0v4h4M4 10h8M4 13h5"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            fill="none"
-            strokeLinecap="round"
-          />
-        </svg>
+        <Icon name="file" className="h-3.5 w-3.5" />
         Loadouts
         {loadouts.length > 0 && (
           <span className="ml-0.5 rounded-full bg-neutral-700/80 px-1.5 text-[0.65rem] text-neutral-400">
@@ -235,53 +196,7 @@ export default function LoadoutManager() {
                 title="Import"
                 className="rounded-sm p-1 text-neutral-500 transition-colors hover:bg-neutral-700/50 hover:text-neutral-300"
               >
-                <svg
-                  className="h-3.5 w-3.5"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M8 2v8M5 7l3 3 3-3M3 12h10" />
-                </svg>
-              </button>
-              {/* Export */}
-              <button
-                onClick={handleExport}
-                title={exportCopied ? 'Copied!' : 'Export to clipboard'}
-                className={`rounded-sm p-1 transition-colors ${
-                  exportCopied
-                    ? 'text-green-400'
-                    : 'text-neutral-500 hover:bg-neutral-700/50 hover:text-neutral-300'
-                }`}
-              >
-                {exportCopied ? (
-                  <svg
-                    className="h-3.5 w-3.5"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M3 8.5l3 3 7-7" />
-                  </svg>
-                ) : (
-                  <svg
-                    className="h-3.5 w-3.5"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M8 14V6M5 9l3-3 3 3M3 4h10" />
-                  </svg>
-                )}
+                <Icon name="import" className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => {
@@ -457,16 +372,7 @@ export default function LoadoutManager() {
                             title="Rename"
                             className="rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-700/50 hover:text-neutral-300"
                           >
-                            <svg
-                              className="h-3 w-3"
-                              viewBox="0 0 16 16"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            >
-                              <path d="M11 2l3 3-9 9H2v-3z" />
-                            </svg>
+                            <Icon name="editThin" className="h-3 w-3" />
                           </button>
                           <button
                             onClick={() => handleDelete(loadout.id)}
@@ -479,16 +385,7 @@ export default function LoadoutManager() {
                                 : 'text-neutral-500 hover:bg-neutral-700/50 hover:text-red-400'
                             }`}
                           >
-                            <svg
-                              className="h-3 w-3"
-                              viewBox="0 0 16 16"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            >
-                              <path d="M4 4l8 8M12 4l-8 8" />
-                            </svg>
+                            <Icon name="closeThin" className="h-3 w-3" />
                           </button>
                         </div>
                       </div>

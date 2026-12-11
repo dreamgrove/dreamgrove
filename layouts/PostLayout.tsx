@@ -1,38 +1,35 @@
+import Icon from '@/components/Icon'
 import { ReactNode } from 'react'
 import { CoreContent } from '@/lib/utils/contentlayer'
 import type { Blog } from 'contentlayer/generated'
 import PageTitle from '@/components/PageTitle'
 import SectionContainer from '@/components/SectionContainer'
 import Tag from '@/components/Tag'
-import ScrollTopAndComment from '@/components/ScrollTopAndComment'
+import PageActions from '@/components/PageActions'
 import TableOfContents from '@/components/custom/TableOfContents/TableOfContents'
-import { FaHistory, FaEdit } from 'react-icons/fa'
-import Link from 'next/link'
 import CheckboxProvider from '@/components/custom/CheckboxProvider'
-import AprilFoolsAds, { AprilFoolsBanner } from '@/components/AprilFools/AprilFoolsAds'
+import type { CheckboxItem } from '@/lib/utils/checkboxDefaults'
 
 interface LayoutProps {
   content: CoreContent<Blog>
   authorDetails: string[]
-  next?: { path: string; title: string }
-  prev?: { path: string; title: string }
   children: ReactNode
-  translator?: string
   toc: any
+  checkboxDefaults?: Record<string, CheckboxItem>
 }
 
-export default function PostLayout({ content, authorDetails, children, toc }: LayoutProps) {
-  const { patch, slug, title, tags, lastModified, changelogUrl, translator } = content
-
-  // Check if this is a compendium page
-  const isCompendium = slug?.endsWith('/compendium')
-  // Extract the spec from the slug for the edit link
-  const specSlug = isCompendium ? slug.split('/')[0] : ''
+export default function PostLayout({
+  content,
+  authorDetails,
+  children,
+  toc,
+  checkboxDefaults,
+}: LayoutProps) {
+  const { patch, title, tags, lastModified, changelogUrl, translator, filePath } = content
 
   return (
     <SectionContainer>
-      <ScrollTopAndComment />
-      {isCompendium && <AprilFoolsBanner />}
+      <PageActions editPath={filePath} />
       <article>
         <div>
           <header className="h-auto pt-4 pb-12 lg:h-28 lg:py-0">
@@ -57,18 +54,20 @@ export default function PostLayout({ content, authorDetails, children, toc }: La
                   </div>
                 </div>
                 <div className="pt-4 text-base leading-6 font-medium text-gray-500 lg:pt-0 lg:text-right dark:text-gray-400">
-                  <div>
-                    Patch: <span className="text-[#1a9c82]">{patch}</span>
-                  </div>
+                  {patch && (
+                    <div>
+                      Patch: <span className="text-[#1a9c82]">{patch}</span>
+                    </div>
+                  )}
                   <div>
                     Updated: <span className="text-[#1a9c82]">{lastModified}</span>
                   </div>
                   <div className="hidden lg:inline">
                     <a
                       href={changelogUrl}
-                      className="text-main mt-[-2px] text-base underline decoration-2 underline-offset-4"
+                      className="mt-[-2px] text-base text-main underline decoration-2 underline-offset-4"
                     >
-                      <FaHistory className="mr-2 inline" />
+                      <Icon name="history" className="mr-2 inline" />
                       <span className="inline">Changelog</span>
                     </a>
                   </div>
@@ -86,17 +85,17 @@ export default function PostLayout({ content, authorDetails, children, toc }: La
               <div className="absolute top-[-5px] right-0 sm:top-[-50px] sm:-right-[0px] sm:left-auto lg:hidden">
                 <a
                   href={changelogUrl}
-                  className="text-main ml-0 text-sm font-medium underline decoration-2 underline-offset-4 sm:-ml-6 sm:text-base"
+                  className="ml-0 text-sm font-medium text-main underline decoration-2 underline-offset-4 sm:-ml-6 sm:text-base"
                 >
-                  <FaHistory className="mr-2 inline" />
+                  <Icon name="history" className="mr-2 inline" />
                   <span className="inline align-top">Changelog</span>
                 </a>
               </div>
               <div
                 style={{ counterReset: 'heading' }}
-                className="prose dark:prose-invert max-w-none pt-4 pb-8 text-base sm:pt-0"
+                className="prose max-w-none pt-4 pb-8 text-base sm:pt-0 dark:prose-invert"
               >
-                <CheckboxProvider>{children}</CheckboxProvider>
+                <CheckboxProvider initialMap={checkboxDefaults}>{children}</CheckboxProvider>
               </div>
             </div>
 
@@ -119,8 +118,6 @@ export default function PostLayout({ content, authorDetails, children, toc }: La
           </div>
         </div>
       </article>
-      {isCompendium && <AprilFoolsBanner />}
-      {isCompendium && <AprilFoolsAds bannerCount={0} />}
     </SectionContainer>
   )
 }
