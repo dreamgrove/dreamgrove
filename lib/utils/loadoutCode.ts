@@ -1,4 +1,5 @@
-import { Talents, SpellInfo } from '@/types/timeline'
+import { Talents, SpellInfo, DRUID_SPECS, DruidSpec } from '@/types/timeline'
+import { CustomSpell, customSpellColorFor, isCustomSpell } from '@/lib/utils/customSpellStorage'
 
 /**
  * Compact binary encoding for loadout import/export.
@@ -17,7 +18,6 @@ import { Talents, SpellInfo } from '@/types/timeline'
  * Custom spells (negative IDs) have their SpellInfo appended as JSON after a "." separator.
  */
 
-const SPECS = ['balance', 'resto', 'feral', 'guardian', 'all'] as const
 const TALENT_ORDER = Object.values(Talents)
 
 // --- Encode ---
@@ -28,11 +28,11 @@ interface EncodableEvent {
 }
 
 export function encodeLoadout(
-  spec: string,
+  spec: DruidSpec,
   activeTalents: string[],
   events: EncodableEvent[]
 ): string {
-  const specIdx = SPECS.indexOf(spec as (typeof SPECS)[number])
+  const specIdx = DRUID_SPECS.indexOf(spec)
   if (specIdx === -1) throw new Error(`Unknown spec: ${spec}`)
 
   // Talent bitmask
@@ -85,6 +85,8 @@ export function encodeLoadout(
       ch: s.charges,
       ...(s.channeled ? { cn: 1 } : {}),
       ...(s.can_interrupt === false ? { ci: 0 } : {}),
+      ...(isCustomSpell(s) && s.mrtSpellId ? { m: s.mrtSpellId } : {}),
+      ...(isCustomSpell(s) ? { co: s.color } : {}),
     }))
     const customJson = JSON.stringify(customArr)
     const customB64 = btoa(customJson).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -97,10 +99,10 @@ export function encodeLoadout(
 // --- Decode ---
 
 interface DecodedLoadout {
-  spec: string
+  spec: DruidSpec
   activeTalents: string[]
   events: { spellId: number; instant: number }[]
-  customSpells: SpellInfo[]
+  customSpells: CustomSpell[]
 }
 
 function b64urlToBytes(b64url: string): Uint8Array {
@@ -126,8 +128,8 @@ export function decodeLoadout(code: string): DecodedLoadout {
   if (version !== 1) throw new Error(`Unsupported version: ${version}`)
 
   const specIdx = bytes[1]
-  if (specIdx >= SPECS.length) throw new Error('Invalid spec')
-  const spec = SPECS[specIdx]
+  if (specIdx >= DRUID_SPECS.length) throw new Error('Invalid spec')
+  const spec = DRUID_SPECS[specIdx]
 
   const talentMask = view.getUint16(2, true)
   const activeTalents: string[] = []
@@ -146,7 +148,7 @@ export function decodeLoadout(code: string): DecodedLoadout {
   }
 
   // Decode custom spells if present
-  const customSpells: SpellInfo[] = []
+  const customSpells: CustomSpell[] = []
   if (customB64) {
     try {
       let b64 = customB64.replace(/-/g, '+').replace(/_/g, '/')
@@ -163,6 +165,10 @@ export function decodeLoadout(code: string): DecodedLoadout {
           charges: s.ch,
           channeled: s.cn === 1,
           can_interrupt: s.ci !== 0,
+          isCustom: true,
+          color: /^#[0-9a-f]{6}$/i.test(s.co) ? s.co : customSpellColorFor(s.i),
+          createdAt: 0,
+          ...(typeof s.m === 'number' ? { mrtSpellId: s.m } : {}),
         })
       }
     } catch {

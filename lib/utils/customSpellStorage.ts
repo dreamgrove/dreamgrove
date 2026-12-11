@@ -1,6 +1,7 @@
 import { SpellInfo } from '@/types/index'
+import { readJson, writeJson } from '@/lib/utils/storage'
 
-const CUSTOM_SPELLS_KEY = 'dreamgrove-custom-spells'
+export const CUSTOM_SPELLS_KEY = 'dreamgrove-custom-spells'
 
 export interface CustomSpell extends SpellInfo {
   isCustom: true
@@ -9,51 +10,45 @@ export interface CustomSpell extends SpellInfo {
   mrtSpellId?: number // Optional spell ID for MRT export
 }
 
+const CUSTOM_SPELL_COLORS = [
+  '#4B4376',
+  '#1A3636',
+  '#49243E',
+  '#344955',
+  '#331D2C',
+  '#27374D',
+  '#393053',
+  '#3F4E4F',
+]
+
 // Generate a random color for custom spells
-export function generateRandomColor(): string {
-  const colors = [
-    '#4B4376',
-    '#1A3636',
-    '#49243E',
-    '#344955',
-    '#331D2C',
-    '#27374D',
-    '#393053',
-    '#3F4E4F',
-  ]
-  return colors[Math.floor(Math.random() * colors.length)]
+function generateRandomColor(): string {
+  return CUSTOM_SPELL_COLORS[Math.floor(Math.random() * CUSTOM_SPELL_COLORS.length)]
 }
 
-// Save custom spells to localStorage
-export function saveCustomSpells(customSpells: CustomSpell[]): void {
-  try {
-    localStorage.setItem(CUSTOM_SPELLS_KEY, JSON.stringify(customSpells))
-  } catch (error) {
-    console.warn('Failed to save custom spells to localStorage:', error)
-  }
+/** A stable color for a custom spell decoded without one, so server and client agree */
+export function customSpellColorFor(spellId: number): string {
+  return CUSTOM_SPELL_COLORS[Math.abs(spellId) % CUSTOM_SPELL_COLORS.length]
 }
 
-// Load custom spells from localStorage
-export function loadCustomSpells(): CustomSpell[] {
-  try {
-    const saved = localStorage.getItem(CUSTOM_SPELLS_KEY)
-    if (!saved) return []
+function saveCustomSpells(customSpells: CustomSpell[]): void {
+  writeJson(CUSTOM_SPELLS_KEY, customSpells)
+}
 
-    const parsed = JSON.parse(saved)
-    // Validate the data structure
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (spell) =>
-          spell &&
-          typeof spell.spellId === 'number' &&
-          typeof spell.name === 'string' &&
-          spell.isCustom === true
-      )
-    }
-  } catch (error) {
-    console.warn('Failed to load custom spells from localStorage:', error)
-  }
-  return []
+/** The well-formed entries of a stored custom spell list */
+export function toCustomSpells(parsed: unknown): CustomSpell[] {
+  if (!Array.isArray(parsed)) return []
+  return parsed.filter(
+    (spell) =>
+      spell &&
+      typeof spell.spellId === 'number' &&
+      typeof spell.name === 'string' &&
+      spell.isCustom === true
+  )
+}
+
+function loadCustomSpells(): CustomSpell[] {
+  return toCustomSpells(readJson<unknown>(CUSTOM_SPELLS_KEY, []))
 }
 
 // Add a new custom spell
@@ -86,20 +81,6 @@ export function removeCustomSpell(spellId: number): void {
   const customSpells = loadCustomSpells()
   const filtered = customSpells.filter((spell) => spell.spellId !== spellId)
   saveCustomSpells(filtered)
-}
-
-// Update a custom spell
-export function updateCustomSpell(
-  spellId: number,
-  updates: Partial<Omit<CustomSpell, 'spellId' | 'isCustom' | 'createdAt'>>
-): void {
-  const customSpells = loadCustomSpells()
-  const index = customSpells.findIndex((spell) => spell.spellId === spellId)
-
-  if (index !== -1) {
-    customSpells[index] = { ...customSpells[index], ...updates }
-    saveCustomSpells(customSpells)
-  }
 }
 
 // Check if a spell is custom

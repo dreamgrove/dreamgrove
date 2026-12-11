@@ -1,4 +1,4 @@
-import { round } from 'lib/utils/utilityFunctions'
+import { round } from '@/lib/utils/utilityFunctions'
 import { CastParams, SpellInfo } from '@/types/index'
 
 /*
@@ -66,6 +66,7 @@ export class Cast {
   }
   set effect_duration(value: number) {
     this._effect_duration = value
+    this._ef_end_s = this.start_s + value
   }
 
   /* Cooldown */
@@ -123,6 +124,26 @@ export class Cast {
     return this._chann_end_s - this.start_s
   }
 
+  /** A copy moved to `start_s`, keeping its durations; used to preview a drag. */
+  withStart(start_s: number): Cast {
+    const moved = new Cast({
+      id: this.id,
+      spell: this.spell,
+      start_s,
+      interrupting_cast: this.interrupting_cast,
+      current_charge: this.current_charge,
+      cooldown_delay_s: this.cooldown_delay_s,
+      cooldown_duration: this.cooldown_duration,
+    })
+    // Carry over what an interrupt shortened, which the spell's durations don't know
+    moved._is_interruped = this._is_interruped
+    moved._channel_duration = this._channel_duration
+    moved._effect_duration = this._effect_duration
+    moved._chann_end_s = moved.start_s + this.channel_length
+    moved._ef_end_s = moved.start_s + this.effect_duration
+    return moved
+  }
+
   constructor(params: CastParams) {
     const {
       id,
@@ -148,8 +169,9 @@ export class Cast {
     this._channel_duration = spell.channel_duration
 
     this._cd_start_s = this.start_s
-    this._ef_end_s = this.start_s + this.effect_duration
-    this._chann_end_s = this.start_s + this.channel_duration
-    this._cd_end_s = this.start_s + this.cooldown_duration
+    // Use the backing fields: the effect_duration getter reads _ef_end_s, which isn't set yet
+    this._ef_end_s = this.start_s + this._effect_duration
+    this._chann_end_s = this.start_s + this._channel_duration
+    this._cd_end_s = this.start_s + this._cooldown_duration
   }
 }
