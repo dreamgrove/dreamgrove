@@ -1,6 +1,7 @@
 import WowheadIcon from './WowheadIcon'
-import { qualityToColor, extractIdFromUrl } from '../../app/api/wowhead-data/utils'
-import { fetchWowheadData } from 'app/api/wowhead-data/server-function'
+import { qualityToColor, buildWowheadUrl } from '@/lib/wowhead/urls'
+import { fetchWowheadData } from '@/lib/wowhead/server'
+import { spellIdFromName } from '@/lib/wowhead/spellIds'
 
 /*This whole component is retarded because wowhead is retarded*/
 
@@ -46,8 +47,7 @@ export default async function Wowhead({
   } else {
     if (!id) {
       if (type == 'spell') {
-        const spellDataModule = await import('../../spellData.json')
-        const spellId = spellDataModule[name]
+        const spellId = spellIdFromName(name)
         if (spellId) {
           displayId = spellId
         } else {
@@ -58,52 +58,54 @@ export default async function Wowhead({
       }
     }
 
-    try {
-      // Use the shared function directly
-      const data = await fetchWowheadData({
-        id: displayId,
-        type,
-        name,
-        beta,
-        url,
-      })
+    // Nothing to look up (e.g. a spell name missing from spellData.json): render the name as-is
+    if (displayId || url) {
+      try {
+        // Use the shared function directly
+        const data = await fetchWowheadData({
+          id: displayId,
+          type,
+          name,
+          beta,
+          url,
+        })
 
-      if (data.quality !== undefined) {
-        quality = data.quality
-        linkColor = qualityToColor[data.quality] || linkColor
-      }
+        if (data.quality !== undefined) {
+          quality = data.quality
+          linkColor = qualityToColor[data.quality] || linkColor
+        }
 
-      if (!name && data.display) {
-        display = data.display
-      }
+        if (!name && data.display) {
+          display = data.display
+        }
 
-      icon =
-        noIcon || type === 'npc' ? (
-          <></>
-        ) : (
-          <WowheadIcon
-            id={displayId}
-            type={type}
-            name={display}
-            beta={beta}
-            url={url}
-            noLink={true}
-            iconId={data.icon}
-            iconSize={iconSize}
-            fill={fill}
-          />
+        icon =
+          noIcon || type === 'npc' ? (
+            <></>
+          ) : (
+            <WowheadIcon
+              id={displayId}
+              type={type}
+              name={display}
+              beta={beta}
+              url={url}
+              noLink={true}
+              iconId={data.icon}
+              iconSize={iconSize}
+              fill={fill}
+            />
+          )
+      } catch (error: any) {
+        console.warn(
+          `Failed to fetch from Wowhead API for ${type}=${displayId}: ${error.message || 'Unknown error'}`
         )
-    } catch (error: any) {
-      console.warn(
-        `Failed to fetch from Wowhead API for ${type}=${displayId}: ${error.message || 'Unknown error'}`
-      )
-      // Use provided name or displayId as fallback
-      display = name || `${type}-${displayId}`
+        // Use provided name or displayId as fallback
+        display = name || `${type}-${displayId}`
+      }
     }
   }
 
-  const whUrl =
-    url != '' ? url : `https://www.wowhead.com/${beta ? 'beta/' : ''}${type}=${displayId}`
+  const whUrl = url != '' ? url : buildWowheadUrl(type, displayId, name, beta)
 
   icon = <span className="wowhead-icon-wrap">{icon}</span>
   return disabled ? (
