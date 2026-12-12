@@ -18,7 +18,7 @@ targets = str(max(1, args.targets))
 profile = apl = dungeon = ""
 with open('sandbear_ptr.txt', 'r') as fp:
     profile = fp.read()
-with open('guardian.txt', 'r') as fp:
+with open('guardian.simc', 'r') as fp:
     apl = fp.read()
 with open('dungeon.txt', 'r') as fp:
     dungeon = fp.read()

@@ -10,7 +10,7 @@ args = parser.parse_args()
 spec_map = {
     'owl':  ['owl',  'balance.txt',     'balance_apl.inc',           'balance_ptr.txt',     'balance_apl_ptr.inc'           ],
     'cat':  ['cat',  'feral.txt',       'feral_apl.inc',             'feral_ptr.txt',       'feral_apl_ptr.inc'             ],
-    'bear': ['bear', 'guardian.txt',    'guardian_apl.inc',          'guardian_ptr.txt',    'guardian_apl_ptr.inc'          ],
+    'bear': ['bear', 'guardian.simc',   'guardian_apl.inc',          'guardian_ptr.simc',    'guardian_apl_ptr.inc'          ],
     'tree': ['tree', 'restoration.txt', 'restoration_druid_apl.inc', 'restoration_ptr.txt', 'restoration_druid_apl_ptr.inc' ],
 }
 

@@ -7,7 +7,7 @@ on:
     paths:
       - 'sims/owl/balance.txt'
       - 'sims/cat/feral.txt'
-      - 'sims/bear/guardian.txt'
+      - 'sims/bear/guardian.simc'
       - 'sims/tree/restoration.txt'
 
 defaults:
