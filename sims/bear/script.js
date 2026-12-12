@@ -205,7 +205,7 @@ $(function () {
             const el = document.createElement('textarea')
             let r = getRecord(filters, pivotData)
             let prof = isPtr() ? 'sandbear_ptr.txt' : 'sandbear.txt'
-            let apl = isPtr() ? 'guardian_ptr.txt' : 'guardian.txt'
+            let apl = isPtr() ? 'guardian_ptr.simc' : 'guardian.simc'
             $.get(prof, (d) => {
               let leg_bonus = isH() ? '1546' : '1588'
               let buf = []
@@ -251,7 +251,7 @@ $(function () {
                 el.select()
                 document.execCommand('copy')
                 document.body.removeChild(el)
-              })
+              }, 'text')
             })
           }
         },
@@ -469,7 +469,7 @@ $(function () {
   let htmlString = '<ul>'
   for (let file of c_json) {
     let ext = file.name.split('.').pop()
-    if (ext == 'txt' && file.name != 'faq.txt') {
+    if (['txt', 'simc'].includes(ext) && file.name !== 'faq.txt') {
       htmlString += `<li><a class="load" href="${file.name}" target="frame">${file.name}</a></li>`
     }
   }

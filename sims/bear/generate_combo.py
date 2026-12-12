@@ -39,11 +39,11 @@ def getJSON(url):
         return status
 
 profile_base = apl = dungeon = ""
-apl_txt = 'guardian.txt'
+apl_txt = 'guardian.simc'
 
 if is_PTR():
     profile_txt = 'sandbear_ptr.txt'
-    apl_txt = 'guardian_ptr.txt'
+    apl_txt = 'guardian_ptr.simc'
 elif is_H():
     profile_txt = 'sandbear_h.txt'
 else:
