@@ -16,18 +16,19 @@ actions+=/call_action_list,name=bear
 
 actions.bear=bear_form,if=!buff.bear_form.up&!buff.feline_potential.up&!talent.fluid_form.enabled
 actions.bear+=/mangle,if=buff.cat_form.up
-actions.bear+=/ironfur,use_off_gcd=1,if=!buff.ironfur.up|rage.deficit<=10|buff.gory_fur_ironfur.up
+actions.bear+=/ironfur,use_off_gcd=1,if=!buff.ironfur.up|rage.deficit<=15|buff.gory_fur_ironfur.up
 actions.bear+=/ironfur,use_off_gcd=1,if=!buff.answered_calling.up&(!talent.killing_blow.enabled|buff.bs_inc.up)&!buff.dream_conduit.up&buff.dark_shard.stack<5&!buff.ravage.up
-actions.bear+=/ironfur,use_off_gcd=1,if=buff.answered_calling.up&rage.deficit<=20
 actions.bear+=/thrash,target_if=refreshable|(dot.thrash.stack<5&talent.flashing_claws.rank=2|dot.thrash.stack<4&talent.flashing_claws.rank=1|dot.thrash.stack<3&!talent.flashing_claws.enabled)
 actions.bear+=/thrash,if=buff.sundering_roar.up&(dot.thrash.stack<10&talent.flashing_claws.rank=2|dot.thrash.stack<9&talent.flashing_claws.rank=1|dot.thrash.stack<8&!talent.flashing_claws.enabled)
 actions.bear+=/mangle,if=buff.answered_calling.up&(active_enemies=1|(buff.bs_inc.up&active_enemies<=3))&talent.strike_for_the_heart.enabled
 actions.bear+=/thrash,if=talent.lunar_calling.enabled|set_bonus.midnight_season_2_4pc&(active_enemies>1|buff.answered_calling.up)
 actions.bear+=/mangle,if=dot.red_moon.ticking&active_enemies=1
-actions.bear+=/maul,max_rage=1,if=buff.ravage.up|buff.dark_shard.stack>=5|(buff.dream_conduit.up&!buff.answered_calling.up)
+actions.bear+=/maul,max_rage=1,if=buff.ravage.up&(!set_bonus.midnight_season_3_4pc|buff.dark_shard.stack>=5)
+actions.bear+=/maul,max_rage=1,if=buff.dark_shard.stack>=5&(!talent.ravage.enabled|active_enemies=1|talent.raze.enabled&active_enemies>=2)
+actions.bear+=/maul,max_rage=1,if=buff.dream_conduit.up&!buff.answered_calling.up
 actions.bear+=/mangle,if=dot.red_moon.ticking
 actions.bear+=/maul,max_rage=1,if=(!buff.answered_calling.up|buff.gory_fur_maul.up)&(talent.raze.enabled|active_enemies<=2)
-actions.bear+=/maul,max_rage=1,if=buff.answered_calling.up&rage>=80&talent.killing_blow.enabled&(talent.raze.enabled|active_enemies<=2)
+actions.bear+=/maul,max_rage=1,if=buff.answered_calling.up&rage>=100&talent.killing_blow.enabled&(talent.raze.enabled|active_enemies<=2)
 actions.bear+=/thrash,if=active_enemies>=3&(buff.answered_calling.up|!buff.bs_inc.up)
 actions.bear+=/call_action_list,name=heart_of_the_wild
 actions.bear+=/call_action_list,name=feline_potential
