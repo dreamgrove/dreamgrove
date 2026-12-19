@@ -39,6 +39,7 @@ actions.bear+=/call_action_list,name=heart_of_the_wild
 actions.bear+=/call_action_list,name=feline_potential
 actions.bear+=/red_moon,if=!dot.red_moon.ticking&(!talent.convoke_the_spirits.enabled|talent.convoke_the_spirits.enabled&cooldown.convoke_the_spirits.remains>=5)
 actions.bear+=/mangle,if=active_enemies=1|(buff.bs_inc.up&active_enemies<=3)
+actions.bear+=/maul,max_rage=1,if=talent.raze.enabled&!buff.answered_calling.up
 actions.bear+=/thrash
 actions.bear+=/mangle
 actions.bear+=/maul,max_rage=1,if=talent.raze.enabled|active_enemies<=2
