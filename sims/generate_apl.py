@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--spec', choices=['owl', 'cat', 'bear', 'tree'])
@@ -22,6 +23,8 @@ else:
     txt_file = os.path.join(spec_data[0], spec_data[1])
     inc_file = spec_data[2]
 
+# Match three or more identical symbols alone or on both sides of a title, e.g. --- or === Ironfur ===.
+separator = re.compile(r'([^\w\s])\1{2,}(?:\s+.+\s+\1{3,})?')
 apl_lists = {}
 
 with open(txt_file, 'r') as apl_file:
@@ -29,7 +32,7 @@ with open(txt_file, 'r') as apl_file:
     for line_number, line in enumerate(apl_file, 1):
         if line.startswith('#'):
             temp_comment = line.strip('# \n')
-            if temp_comment.startswith('~~~'):
+            if separator.fullmatch(temp_comment):
                 temp_comment = ""
         if line.startswith('actions'):
             apl = 'default'
