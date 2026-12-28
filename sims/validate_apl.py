@@ -14,6 +14,12 @@ from pathlib import Path
 SIMS = Path(__file__).resolve().parent
 OUTPUT = Path("engine/class_modules/apl/druid")
 SPECS = {"owl": "balance", "cat": "feral", "bear": "guardian", "tree": "restoration"}
+ACTION_LINE = re.compile(r"actions(?:\.([A-Za-z_]\w*))?(\+?=)(.*)")
+INCOMPLETE = re.compile(
+    r"\(\)|(^|\()[&|]|&\||\|&"       # Empty group or misplaced logical operator
+    r"|[=<>!+*%^-][&|]"               # Missing operand before & or |
+    r"|[&|=<>!+*%^-](\)|$)"           # Missing operand at the end
+)
 # SimC supplies these precombat actions itself.
 SKIP = {"flask", "food", "augmentation", "snapshot_stats"}
 # Each list becomes a local C++ variable. The generator renames default to def.
@@ -36,21 +42,28 @@ class Action:
     # Offset of each continuation in the joined action -> physical source line.
     continuations: dict[int, int] = field(default_factory=dict)
 
+    def line_at(self, offset):
+        for start in reversed(self.continuations):
+            if start <= offset:
+                return self.continuations[start]
+        return self.line
 
-def check_expression(path, number, key, value, report):
+
+def check_expression(key, value):
+    """Yield the offset and message for each error in an option value."""
     depth = 0
-    for char in value:
+    for pos, char in enumerate(value):
         depth += (char == "(") - (char == ")")
         if depth < 0:
-            report(path, number, f"Unexpected ) in {key}")
+            yield pos, f"Unexpected ) in {key}"
             depth = 0
     if depth:
-        report(path, number, f"Missing ) in {key}")
-    if re.search(r"\(\)|(^|\()[&|]|&\||\|&|[&|=<>!+*%^-](\)|$)", value):
-        report(path, number, f"Incomplete expression in {key}")
-    for token in re.findall(r"([\w.]+)\(", value):
-        if token.lower() not in ("floor", "ceil"):
-            report(path, number, f"Missing operator before ( in {key}")
+        yield len(value) - 1, f"Missing ) in {key}"
+    for match in INCOMPLETE.finditer(value):
+        yield match.start(), f"Incomplete expression in {key}"
+    for token in re.finditer(r"([\w.]+)\(", value):
+        if token[1].lower() not in ("floor", "ceil"):
+            yield token.start(), f"Missing operator before ( in {key}"
 
 
 def read_source(path, report):
@@ -58,7 +71,7 @@ def read_source(path, report):
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
-        match = re.fullmatch(r"actions(?:\.([A-Za-z_]\w*))?(\+?=)(.*)", line)
+        match = ACTION_LINE.fullmatch(line)
         if not match:
             report(path, number, "Expected actions[.list]=... or actions[.list]+=/...")
             continue
@@ -90,48 +103,56 @@ def read_source(path, report):
         if not lists[name]:
             del lists[name]
 
+    check_actions(path, lists, report)
+    return lists
+
+
+def check_actions(path, lists, report):
     variables = set()
     references = []
     for name, entries in lists.items():
         for entry in entries:
             number, text = entry.line, entry.text
-            action, *options = text.split(",")
+            action = text.partition(",")[0]
             if not re.fullmatch(r"[A-Za-z_]\w*(?::\w+)?", action):
                 report(path, number, f"Invalid action name in {name}")
-            for option in options:
-                key, _, value = option.partition("=")
+            target = None
+            for option in re.finditer(r",([^,]*)", text):
+                key, _, value = option[1].partition("=")
+                start = option.end() - len(value)
                 if not re.fullmatch(r"\w+", key) or not value.strip():
-                    report(path, number, f"Empty or malformed option on {action}")
-                    continue
-                if key in ("if", "target_if", "condition", "value", "value_else", "line_cd"):
-                    check_expression(path, number, key, value, report)
+                    report(path, entry.line_at(option.start(1)), f"Empty or malformed option on {action}")
+                elif key == "name" and target is None:
+                    target = value
+                    number = entry.line_at(start)
+                elif key in ("if", "target_if", "condition", "value", "value_else", "line_cd"):
+                    for pos, message in check_expression(key, value):
+                        report(path, entry.line_at(start + pos), message)
             if action in ("call_action_list", "run_action_list", "variable", "cycling_variable"):
-                target = re.search(r",name=([^,]+)", text)
                 if not target:
                     report(path, number, f"Missing name on {action}")
                 elif action in ("variable", "cycling_variable"):
-                    variables.add(target[1])
-                elif target[1] == name:
+                    variables.add(target)
+                elif target == name:
                     report(path, number, f"Action list {name} calls itself")
-                elif target[1] not in lists:
-                    report(path, number, f"Unknown action list: {target[1]}")
-            for var in re.findall(r"(?<![\w.])variable\.(\w+)", text):
-                references.append((number, var))
+                elif target not in lists:
+                    report(path, number, f"Unknown action list: {target}")
+            for ref in re.finditer(r"(?<![\w.])variable\.(\w*)", text):
+                line = entry.line_at(ref.start(1))
+                if ref[1]:
+                    references.append((line, ref[1]))
+                else:
+                    report(path, line, "Missing variable name")
 
     if "default" not in lists:
         report(path, 1, "Missing default action list")
     for number, var in references:
         if var not in variables:
             report(path, number, f"Unknown variable: {var}")
-    return lists
 
 
-def check_output(source, expected, output, report):
+def read_generated(source, expected, output, report):
     # Read the actual C++ calls independently of the generator's internal lists.
-    if not output.is_file():
-        report(source, 0, f"Missing generated file: {output.name}")
-        return
-
     # Generated files are temporary. Keep the C++ location in the message.
     def output_error(number, message, source_line=0):
         report(source, source_line, f"{output.name}:{number}: {message}")
@@ -185,6 +206,14 @@ def check_output(source, expected, output, report):
             continue
         actions.append(call[2])
 
+    return actual
+
+
+def check_output(source, expected, output, report):
+    if not output.is_file():
+        report(source, 0, f"Missing generated file: {output.name}")
+        return
+    actual = read_generated(source, expected, output, report)
     if not actual:
         report(source, 0, f"{output.name}: no action lists generated")
         return
@@ -205,6 +234,13 @@ def check_output(source, expected, output, report):
                 report(source, line, f"{output.name}: {extra} extra action(s) in {name} at position {stop - extra + 1}")
 
 
+def generate_apl(root, spec, ptr):
+    args = [sys.executable, "generate_apl.py", f"--spec={spec}", str(root.resolve())]
+    if ptr:
+        args.append("--ptr")
+    subprocess.run(args, cwd=SIMS, capture_output=True, text=True, check=True)
+
+
 def validate(root, *, ptr, generate=False):
     suffix = "_ptr" if ptr else ""
     errors = []
@@ -220,17 +256,15 @@ def validate(root, *, ptr, generate=False):
         try:
             expected = read_source(source, report)
             if generate:
-                args = [sys.executable, "generate_apl.py", f"--spec={spec}", str(root.resolve())]
-                result = subprocess.run(args + (["--ptr"] if ptr else []), cwd=SIMS, capture_output=True, text=True)
-                if result.returncode:
-                    detail = (result.stderr.strip() or f"exit code {result.returncode}").splitlines()[-1]
-                    location = re.search(r":(\d+): ", detail)
-                    line = int(location[1]) if location else 0
-                    report(source, line, f"Could not generate {output.name}: {detail}")
-                    continue
+                generate_apl(root, spec, ptr)
             check_output(source, expected, output, report)
             if len(errors) == before:
                 print(f"OK {output.name}: {sum(map(len, expected.values()))} actions")
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr.strip() or f"exit code {exc.returncode}").splitlines()[-1]
+            location = re.search(r":(\d+): ", detail)
+            line = int(location[1]) if location else 0
+            report(source, line, f"Could not generate {output.name}: {detail}")
         except (OSError, UnicodeError) as exc:
             report(source, 0, f"Could not validate {output.name}: {exc}")
     return errors
@@ -267,8 +301,10 @@ def report_errors(errors):
 
         for _, number, message in issues:
             line = lines[number - 1] if 0 < number <= len(lines) else ""
-            match = re.match(r"actions(?:\.(\w+))?\+?=/?(.*)", line)
-            name, code = match.groups(default="default") if match else ("-", line)
+            match = ACTION_LINE.fullmatch(line)
+            name, code = "-", line
+            if match:
+                name, code = match[1] or "default", match[3].removeprefix("/")
             location = f"{path.name}:{number}" if line else path.name
             attrs = f"file={relative}" + (f",line={number}" if line else "")
             # Actions hides annotation metadata in the log and limits annotations per step.

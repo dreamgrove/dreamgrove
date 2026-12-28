@@ -34,3 +34,20 @@ class ValidateAPLTest(unittest.TestCase):
         lists = self.parse("actions=mangle,if=x\nactions+=/snapshot_stats\nactions+=&y")
         self.assertEqual([line for line, _ in self.errors], [3])
         self.assertEqual([a.text for a in lists["default"]], ["mangle,if=x"])
+
+    def test_errors_point_to_their_own_continuations(self):
+        self.parse(
+            "actions=variable,name=sync_slot,value=1\n"
+            "actions+=/mangle,if=variable.sync_slot\n"
+            "# Continuation\n"
+            "actions+=|variable.sync_solt=2\n"
+            "actions+=&rage>&buff.x.up\n"
+        )
+        self.assertCountEqual(self.errors, [
+            (4, "Unknown variable: sync_solt"),
+            (5, "Incomplete expression in if"),
+        ])
+
+    def test_missing_variable_name(self):
+        self.parse("actions=mangle,if=rage>10\nactions+=&variable.")
+        self.assertEqual(self.errors, [(2, "Missing variable name")])
