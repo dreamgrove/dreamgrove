@@ -205,7 +205,7 @@ def check_output(source, expected, output, report):
                 report(source, line, f"{output.name}: {extra} extra action(s) in {name} at position {stop - extra + 1}")
 
 
-def validate(root, ptr, generate):
+def validate(root, *, ptr, generate=False):
     suffix = "_ptr" if ptr else ""
     errors = []
 
@@ -293,19 +293,23 @@ def report_errors(errors):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Without arguments, generate and check both Live and PTR in a temporary directory.",
+    )
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--live", type=Path, help="Check existing Live files in a SimC checkout")
-    mode.add_argument("--ptr", type=Path, help="Check existing PTR files in a SimC checkout")
-    parser.add_argument("--generate", action="store_true", help="Regenerate files in the selected checkout first")
+    mode.add_argument("--live", type=Path, metavar="SIMC_DIR", help="Check existing Live files")
+    mode.add_argument("--ptr", type=Path, metavar="SIMC_DIR", help="Check existing PTR files")
     args = parser.parse_args()
-    if args.live or args.ptr:
-        errors = validate(args.live or args.ptr, bool(args.ptr), generate=args.generate)
+    if args.live:
+        errors = validate(args.live, ptr=False)
+    elif args.ptr:
+        errors = validate(args.ptr, ptr=True)
     else:
-        errors = []
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / OUTPUT).mkdir(parents=True)
-            for ptr in (False, True):
-                errors.extend(validate(Path(tmp), ptr, generate=True))
+            root = Path(tmp)
+            (root / OUTPUT).mkdir(parents=True)
+            errors = validate(root, ptr=False, generate=True)
+            errors.extend(validate(root, ptr=True, generate=True))
     report_errors(errors)
     sys.exit(1 if errors else 0)
