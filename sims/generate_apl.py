@@ -26,15 +26,17 @@ apl_lists = {}
 
 with open(txt_file, 'r') as apl_file:
     temp_comment = ""
-    for line in apl_file:
+    for line_number, line in enumerate(apl_file, 1):
         if line.startswith('#'):
             temp_comment = line.strip('# \n')
+            if temp_comment.startswith('~~~'):
+                temp_comment = ""
         if line.startswith('actions'):
             apl = 'default'
 
-            split_ = line.split('=', 1)
-            pref = split_[0].rstrip('+')
-            suf = split_[1].lstrip('/').rstrip('\n')
+            key, value = line.rstrip('\n').split('=', 1)
+            pref = key.rstrip('+')
+            suf = value.lstrip('/')
 
             if suf == 'flask' or suf == 'food' or suf == 'augmentation' or suf == 'snapshot_stats':
                 continue
@@ -43,9 +45,15 @@ with open(txt_file, 'r') as apl_file:
             if len(pref_apl_) > 1:
                 apl = pref_apl_[1]
 
-            if apl not in apl_lists:
-                apl_lists[apl] = []
-            apl_lists[apl].append((suf, temp_comment))
+            actions = apl_lists.setdefault(apl, [])
+            # SimC appends with += and separates actions with /. Keep the first line's comment.
+            if actions and key.endswith('+') and not value.startswith('/'):
+                action, comment = actions[-1]
+                actions[-1] = (action + suf, comment)
+            elif suf.startswith(('&', '|')):
+                raise ValueError(f"{txt_file}:{line_number}: missing action before {suf}")
+            else:
+                actions.append((suf, temp_comment))
             temp_comment = ""
 
 with open(os.path.join(args.simcpath, 'engine', 'class_modules', 'apl', 'druid', inc_file), 'w') as inc:
