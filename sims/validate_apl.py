@@ -58,18 +58,22 @@ def read_source(path, report):
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
-        match = re.fullmatch(r"actions(?:\.([A-Za-z_]\w*))?(\+?=)(.+)", line)
+        match = re.fullmatch(r"actions(?:\.([A-Za-z_]\w*))?(\+?=)(.*)", line)
         if not match:
             report(path, number, "Expected actions[.list]=... or actions[.list]+=/...")
             continue
         name, op, value = match.groups()
-        if value.removeprefix("/") in SKIP:
+        if not value.removeprefix("/").strip():
+            report(path, number, "Empty action")
             continue
         actions = lists.setdefault(name or "default", [])
         if op == "=" and actions:
             report(path, number, "Repeated list assignment would reset earlier actions. Use +=/ instead.")
         if op == "+=" and not value.startswith("/") and actions:
             previous = actions[-1]
+            if previous.text in SKIP and value.startswith(("&", "|")):
+                report(path, number, f"Missing condition before {value}")
+                continue
             if value[0].isalpha() and re.search(r"[\w)]$", previous.text):
                 report(path, number, "Possible missing / before a new action")
                 actions.append(Action(number, value))
@@ -78,6 +82,13 @@ def read_source(path, report):
                 previous.text += value
         else:
             actions.append(Action(number, value.removeprefix("/")))
+
+    # A continuation like +=food can be the end of variable.food.
+    # Drop implicit actions only after joining all fragments.
+    for name in list(lists):
+        lists[name] = [entry for entry in lists[name] if entry.text not in SKIP]
+        if not lists[name]:
+            del lists[name]
 
     variables = set()
     references = []
