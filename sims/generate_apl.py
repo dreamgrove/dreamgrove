@@ -23,41 +23,53 @@ else:
     txt_file = os.path.join(spec_data[0], spec_data[1])
     inc_file = spec_data[2]
 
-# Match three or more identical symbols alone or on both sides of a title, e.g. --- or === Ironfur ===.
-separator = re.compile(r'([^\w\s])\1{2,}(?:\s+.+\s+\1{3,})?')
-apl_lists = {}
+# A divider is a repeated symbol, optionally framing a title.
+separator = re.compile(
+    r'([^\w\s])\1{2,}'        # --- or ===
+    r'(?:\s+.+\s+\1{3,})?'   # optional title and matching closing symbols
+)
+implicit_actions = {'flask', 'food', 'augmentation', 'snapshot_stats'}
+source_lists = {}
 
 with open(txt_file, 'r') as apl_file:
-    temp_comment = ""
+    pending_comment = None
     for line_number, line in enumerate(apl_file, 1):
         if line.startswith('#'):
-            temp_comment = line.strip('# \n')
-            if separator.fullmatch(temp_comment):
-                temp_comment = ""
-        if line.startswith('actions'):
-            apl = 'default'
+            comment = line.strip('# \n')
+            pending_comment = "" if separator.fullmatch(comment) else comment
+        if not line.startswith('actions'):
+            continue
 
-            key, value = line.rstrip('\n').split('=', 1)
-            pref = key.rstrip('+')
-            suf = value.lstrip('/')
+        key, _, value = line.rstrip('\n').partition('=')
+        _, _, name = key.removesuffix('+').partition('.')
+        actions = source_lists.setdefault(name or 'default', [])
+        fragment = value.removeprefix('/')
+        if not fragment.strip():
+            raise ValueError(f"{txt_file}:{line_number}: empty action")
 
-            if suf == 'flask' or suf == 'food' or suf == 'augmentation' or suf == 'snapshot_stats':
-                continue
+        # Only += without a slash can extend the last action in this list.
+        if actions and key.endswith('+') and not value.startswith('/'):
+            previous, comment = actions[-1]
+            if previous in implicit_actions and fragment.startswith(('&', '|')):
+                raise ValueError(f"{txt_file}:{line_number}: missing condition before {fragment}")
+            actions[-1] = (previous + fragment, comment)
+        elif fragment.startswith(('&', '|')):
+            raise ValueError(f"{txt_file}:{line_number}: missing action before {fragment}")
+        else:
+            actions.append((fragment, pending_comment))
+        pending_comment = None
 
-            pref_apl_ = pref.split('.')
-            if len(pref_apl_) > 1:
-                apl = pref_apl_[1]
-
-            actions = apl_lists.setdefault(apl, [])
-            # SimC appends with += and separates actions with /. Keep the first line's comment.
-            if actions and key.endswith('+') and not value.startswith('/'):
-                action, comment = actions[-1]
-                actions[-1] = (action + suf, comment)
-            elif suf.startswith(('&', '|')):
-                raise ValueError(f"{txt_file}:{line_number}: missing action before {suf}")
-            else:
-                actions.append((suf, temp_comment))
-            temp_comment = ""
+# SimC supplies these actions. Carry their comments to the next emitted action.
+apl_lists = {}
+for name, actions in source_lists.items():
+    comment = ""
+    for action, note in actions:
+        if note is not None:
+            comment = note
+        if action in implicit_actions:
+            continue
+        apl_lists.setdefault(name, []).append((action, comment))
+        comment = ""
 
 with open(os.path.join(args.simcpath, 'engine', 'class_modules', 'apl', 'druid', inc_file), 'w') as inc:
     for apl in apl_lists.keys():
