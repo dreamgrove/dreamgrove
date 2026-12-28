@@ -1,11 +1,14 @@
 """Check Dreamgrove's generated action lists without building SimulationCraft."""
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from itertools import groupby
 from pathlib import Path
 
 SIMS = Path(__file__).resolve().parent
@@ -26,10 +29,12 @@ xor xor_eq
 """.split())
 
 
-def annotate(path, line, message):
-    if path.is_relative_to(SIMS):
-        path = path.relative_to(SIMS.parent)
-    print(f"::error file={path.as_posix()},line={line}::{message}")
+@dataclass
+class Action:
+    line: int
+    text: str
+    # Offset of each continuation in the joined action -> physical source line.
+    continuations: dict[int, int] = field(default_factory=dict)
 
 
 def check_expression(path, number, key, value, report):
@@ -64,19 +69,21 @@ def read_source(path, report):
         if op == "=" and actions:
             report(path, number, "Repeated list assignment would reset earlier actions. Use +=/ instead.")
         if op == "+=" and not value.startswith("/") and actions:
-            start, previous = actions[-1]
-            if value[0].isalpha() and re.search(r"[\w)]$", previous):
+            previous = actions[-1]
+            if value[0].isalpha() and re.search(r"[\w)]$", previous.text):
                 report(path, number, "Possible missing / before a new action")
-                actions.append((number, value))
+                actions.append(Action(number, value))
             else:
-                actions[-1] = (start, previous + value)
+                previous.continuations[len(previous.text)] = number
+                previous.text += value
         else:
-            actions.append((number, value.removeprefix("/")))
+            actions.append(Action(number, value.removeprefix("/")))
 
     variables = set()
     references = []
     for name, entries in lists.items():
-        for number, text in entries:
+        for entry in entries:
+            number, text = entry.line, entry.text
             action, *options = text.split(",")
             if not re.fullmatch(r"[A-Za-z_]\w*(?::\w+)?", action):
                 report(path, number, f"Invalid action name in {name}")
@@ -111,8 +118,13 @@ def read_source(path, report):
 def check_output(source, expected, output, report):
     # Read the actual C++ calls independently of the generator's internal lists.
     if not output.is_file():
-        report(source, 1, f"Missing generated file: {output.name}")
+        report(source, 0, f"Missing generated file: {output.name}")
         return
+
+    # Generated files are temporary. Keep the C++ location in the message.
+    def output_error(number, message, source_line=0):
+        report(source, source_line, f"{output.name}:{number}: {message}")
+
     declared = {}
     actual = {}
     for number, line in enumerate(output.read_text(encoding="utf-8").splitlines(), 1):
@@ -123,29 +135,39 @@ def check_output(source, expected, output, report):
         )
         if decl:
             var, name = decl.groups()
+            first = expected[name][0].line if name in expected else 0
             if var in CPP_RESERVED or var == "p" or var[0].isdigit():
-                report(output, number, f"Invalid C++ variable name: {var}")
+                output_error(number, f"Invalid C++ variable name: {var}", first)
             if var in declared or name in actual:
-                report(output, number, f"Duplicate list declaration: {name}")
+                output_error(number, f"Duplicate list declaration: {name}", first)
                 continue
+            if name not in expected:
+                output_error(number, f"Unexpected action list: {name}")
             declared[var] = name
             actual[name] = []
             continue
         call = re.fullmatch(r'(\w+)->add_action\(\s*"([^"\\]+)"(?:,\s*"[^"\\]*")?\s*\);', line)
         if not call:
-            report(output, number, "Malformed list declaration or add_action")
+            output_error(number, "Malformed list declaration or add_action")
             continue
         if call[1] not in declared:
-            report(output, number, f"Undeclared list: {call[1]}")
+            output_error(number, f"Undeclared list: {call[1]}")
             # Recover a missing declaration once, then keep checking its actions.
             name = "default" if call[1] == "def" else call[1]
             if name not in expected or name in actual:
                 continue
             declared[call[1]] = name
             actual[name] = []
-        actions = actual[declared[call[1]]]
+        name = declared[call[1]]
+        actions = actual[name]
         if call[2].startswith(("&", "|")):
-            report(output, number, "Condition continuation emitted as a separate action")
+            entries = expected.get(name, [])
+            source_line = 0
+            if 0 < len(actions) <= len(entries):
+                entry = entries[len(actions) - 1]
+                if entry.text.startswith(actions[-1] + call[2]):
+                    source_line = entry.continuations.get(len(actions[-1]), 0)
+            output_error(number, "Condition continuation emitted as a separate action", source_line)
             # Recover the action for comparison, so the split isn't reported twice.
             if actions:
                 actions[-1] += call[2]
@@ -153,25 +175,23 @@ def check_output(source, expected, output, report):
         actions.append(call[2])
 
     if not actual:
-        report(output, 1, "No action lists generated")
+        report(source, 0, f"{output.name}: no action lists generated")
         return
     for name, entries in expected.items():
         if name not in actual:
-            report(source, entries[0][0], f"{output.name}: missing list {name}")
+            report(source, entries[0].line, f"{output.name}: missing list {name}")
             continue
         # Align the lists so one deletion doesn't flag every following action.
-        diff = SequenceMatcher(None, [text for _, text in entries], actual[name], autojunk=False)
+        diff = SequenceMatcher(None, [entry.text for entry in entries], actual[name], autojunk=False)
         for tag, i, end, j, stop in diff.get_opcodes():
             if tag == "equal":
                 continue
             for index in range(i, end):
-                report(source, entries[index][0], f"{output.name}: action {index + 1} in {name} missing or changed")
+                report(source, entries[index].line, f"{output.name}: action {index + 1} in {name} missing or changed")
             extra = (stop - j) - (end - i)
             if extra > 0:
-                line = entries[min(end, len(entries) - 1)][0]
+                line = entries[min(end, len(entries) - 1)].line
                 report(source, line, f"{output.name}: {extra} extra action(s) in {name} at position {stop - extra + 1}")
-    for name in sorted(actual.keys() - expected.keys()):
-        report(output, 1, f"Unexpected action list: {name}")
 
 
 def validate(root, ptr, generate):
@@ -194,15 +214,71 @@ def validate(root, ptr, generate):
                 if result.returncode:
                     detail = (result.stderr.strip() or f"exit code {result.returncode}").splitlines()[-1]
                     location = re.search(r":(\d+): ", detail)
-                    line = int(location[1]) if location else 1
+                    line = int(location[1]) if location else 0
                     report(source, line, f"Could not generate {output.name}: {detail}")
                     continue
             check_output(source, expected, output, report)
             if len(errors) == before:
                 print(f"OK {output.name}: {sum(map(len, expected.values()))} actions")
         except (OSError, UnicodeError) as exc:
-            report(source, 1, f"Could not validate {output.name}: {exc}")
+            report(source, 0, f"Could not validate {output.name}: {exc}")
     return errors
+
+
+def table_code(text):
+    # Keep operators, backticks and Markdown in the APL inside a single table cell.
+    fence = "`" * (1 + max(map(len, re.findall(r"`+", text)), default=0))
+    return fence + " " + text.replace("|", r"\|") + " " + fence
+
+
+def error_count(issues):
+    return f"{len(issues)} error" + ("" if len(issues) == 1 else "s")
+
+
+def report_errors(errors):
+    errors = sorted(dict.fromkeys(errors), key=lambda error: error[:2])
+    total = f"APL validation: {error_count(errors)}"
+    summary = [f"## {total}", ""]
+    server = os.getenv("GITHUB_SERVER_URL", "https://github.com")
+    repo, sha = os.getenv("GITHUB_REPOSITORY"), os.getenv("GITHUB_SHA")
+    for path, group in groupby(errors, key=lambda error: error[0]):
+        issues = list(group)
+        relative = path.relative_to(SIMS.parent).as_posix()
+        spec = SPECS[path.parent.name].title()
+        mode = "PTR" if path.stem.endswith("_ptr") else "Live"
+        heading = f"{spec} {mode} - {error_count(issues)}"
+        print(f"\n{heading}")
+        summary.extend([f"### {heading}", "", "| Source | List | Error | APL |", "|---|---|---|---|"])
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            lines = []
+
+        for _, number, message in issues:
+            line = lines[number - 1] if 0 < number <= len(lines) else ""
+            match = re.match(r"actions(?:\.(\w+))?\+?=/?(.*)", line)
+            name, code = match.groups(default="default") if match else ("-", line)
+            location = f"{path.name}:{number}" if line else path.name
+            attrs = f"file={relative}" + (f",line={number}" if line else "")
+            # Actions hides annotation metadata in the log and limits annotations per step.
+            detail = f"{location} [{name}] {message}"
+            if code:
+                detail += f"\n  {code}"
+            if os.getenv("GITHUB_ACTIONS"):
+                escaped = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error {attrs}::{escaped}")
+            else:
+                print(detail)
+            if repo and sha:
+                anchor = f"#L{number}" if line else ""
+                location = f"[{location}]({server}/{repo}/blob/{sha}/{relative}{anchor})"
+            summary.append(f"| {location} | {table_code(name)} | {table_code(message)} | {table_code(code)} |")
+        summary.append("")
+
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
+            print("\n".join(summary), file=file)
+    print(total)
 
 
 if __name__ == "__main__":
@@ -220,8 +296,5 @@ if __name__ == "__main__":
             (Path(tmp) / OUTPUT).mkdir(parents=True)
             for ptr in (False, True):
                 errors.extend(validate(Path(tmp), ptr, generate=True))
-    errors = sorted(dict.fromkeys(errors), key=lambda error: error[:2])
-    for path, line, message in errors:
-        annotate(path, line, message)
-    print(f"APL validation: {len(errors)} error(s)")
+    report_errors(errors)
     sys.exit(1 if errors else 0)
