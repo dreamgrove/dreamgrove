@@ -1,0 +1,28 @@
+name: Validate APL
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'sims/**'
+      - '.github/workflows/*apl*.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-apl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Generate and validate Live and PTR action lists
+        run: python sims/validate_apl.py
+      - name: Run APL regression tests
+        if: ${{ !cancelled() }}
+        run: python -m unittest discover -s sims -p "*_apl_test.py"

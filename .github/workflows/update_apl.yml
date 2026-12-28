@@ -34,6 +34,8 @@ jobs:
           python generate_apl.py --spec=cat "./simc"
           python generate_apl.py --spec=bear "./simc"
           python generate_apl.py --spec=tree "./simc"
+      - name: validate APL
+        run: python validate_apl.py --live ./simc
       - name: setup commit
         run: |
           echo "COMMIT_AUTHOR=$(git log -1 --format=%aN)" >> $GITHUB_ENV
