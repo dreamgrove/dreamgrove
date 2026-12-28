@@ -28,12 +28,8 @@ jobs:
           repository: simulationcraft/simc
           token: ${{ secrets.API_TOKEN_GITHUB }}
           path: './sims/simc'
-      - name: generate APL
-        run: |
-          python generate_apl.py --spec=owl "./simc"
-          python generate_apl.py --spec=cat "./simc"
-          python generate_apl.py --spec=bear "./simc"
-          python generate_apl.py --spec=tree "./simc"
+      - name: Generate and validate Live APLs
+        run: python validate_apl.py --generate --live ./simc
       - name: setup commit
         run: |
           echo "COMMIT_AUTHOR=$(git log -1 --format=%aN)" >> $GITHUB_ENV
